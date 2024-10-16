@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: LGPL-2.1+
 
 systemd_journal_upload_sources = files('''
+        journal-header-util.h
+        journal-header-util.c
         journal-upload.h
         journal-upload.c
         journal-upload-journal.c
@@ -69,3 +71,11 @@ if conf.get('ENABLE_REMOTE') == 1 and conf.get('HAVE_MICROHTTPD') == 1
                                  '''chown 0:0 $DESTDIR/var/log/journal/remote &&
                                     chmod 755 $DESTDIR/var/log/journal/remote || :''')
 endif
+
+tests += [
+        [['src/journal-remote/test-journal-header-util.c',
+          'src/journal-remote/journal-header-util.c',
+          'src/journal-remote/journal-header-util.h'],
+         [],
+         []],
+]

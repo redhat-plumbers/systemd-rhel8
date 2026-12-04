@@ -86,6 +86,7 @@ static int add_swap(
 
         _cleanup_free_ char *name = NULL;
         _cleanup_fclose_ FILE *f = NULL;
+        bool is_network;
         int r;
 
         assert(what);
@@ -100,6 +101,8 @@ static int add_swap(
                 log_info("Running in a container, ignoring fstab swap entry for %s.", what);
                 return 0;
         }
+
+        is_network = fstab_test_option(me->mnt_opts, "_netdev\0");
 
         r = unit_name_from_path(what, ".swap", &name);
         if (r < 0)
@@ -134,6 +137,12 @@ static int add_swap(
         if (r < 0)
                 return r;
 
+        if (is_network) {
+                r = generator_write_device_deps(arg_dest, what, /* where= */ NULL, me->mnt_opts);
+                if (r < 0)
+                        return r;
+        }
+
         if (flags & MAKEFS) {
                 r = generator_hook_up_mkswap(arg_dest, what);
                 if (r < 0)
@@ -145,7 +154,9 @@ static int add_swap(
                 log_warning("%s: growing swap devices is currently unsupported.", what);
 
         if (!(flags & NOAUTO)) {
-                r = generator_add_symlink(arg_dest, SPECIAL_SWAP_TARGET,
+                const char *target = is_network ? SPECIAL_REMOTE_FS_TARGET : SPECIAL_SWAP_TARGET;
+
+                r = generator_add_symlink(arg_dest, target,
                                           (flags & NOFAIL) ? "wants" : "requires", name);
                 if (r < 0)
                         return r;

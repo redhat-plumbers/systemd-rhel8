@@ -15,6 +15,8 @@
 #include "fileio.h"
 #include "format-util.h"
 #include "glob-util.h"
+#include "hashmap.h"
+#include "journal-header-util.h"
 #include "journal-upload.h"
 #include "log.h"
 #include "mkdir.h"
@@ -23,6 +25,7 @@
 #include "sigbus.h"
 #include "signal-util.h"
 #include "string-util.h"
+#include "strv.h"
 #include "util.h"
 
 #define PRIV_KEY_FILE CERTIFICATE_ROOT "/private/journal-upload.pem"
@@ -43,6 +46,7 @@ static const char *arg_machine = NULL;
 static bool arg_merge = false;
 static int arg_follow = -1;
 static const char *arg_save_state = NULL;
+static OrderedHashmap *arg_headers = NULL;
 
 static void close_fd_input(Uploader *u);
 
@@ -175,6 +179,9 @@ int start_upload(Uploader *u,
 
         if (!u->header) {
                 struct curl_slist *h;
+                const char *name;
+                char **values;
+                Iterator i;
 
                 h = curl_slist_append(NULL, "Content-Type: application/vnd.fdo.journal");
                 if (!h)
@@ -190,6 +197,35 @@ int start_upload(Uploader *u,
                 if (!h) {
                         curl_slist_free_all(h);
                         return log_oom();
+                }
+
+                ORDERED_HASHMAP_FOREACH_KEY(values, name, arg_headers, i) {
+                        _cleanup_free_ char *joined = NULL, *header = NULL;
+                        struct curl_slist *l;
+
+                        joined = strv_join(values, ", ");
+                        if (!joined) {
+                                curl_slist_free_all(h);
+                                return log_oom();
+                        }
+
+                        if (!header_value_is_valid(joined)) {
+                                log_warning("Concatenated header value for %s is invalid, ignoring", name);
+                                continue;
+                        }
+
+                        header = strjoin(name, ": ", joined);
+                        if (!header) {
+                                curl_slist_free_all(h);
+                                return log_oom();
+                        }
+
+                        l = curl_slist_append(h, header);
+                        if (!l) {
+                                curl_slist_free_all(h);
+                                return log_oom();
+                        }
+                        h = l;
                 }
 
                 u->header = h;
@@ -518,6 +554,7 @@ static int parse_config(void) {
                 { "Upload",  "ServerKeyFile",          config_parse_path,   0, &arg_key    },
                 { "Upload",  "ServerCertificateFile",  config_parse_path,   0, &arg_cert   },
                 { "Upload",  "TrustedCertificateFile", config_parse_path,   0, &arg_trust  },
+                { "Upload",  "Header",                 config_parse_header, 0, &arg_headers },
                 {}};
 
         return config_parse_many_nulstr(PKGSYSCONFDIR "/journal-upload.conf",
@@ -852,5 +889,7 @@ cleanup:
         destroy_uploader(&u);
 
 finish:
+        ordered_hashmap_free(arg_headers);
+
         return r >= 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
